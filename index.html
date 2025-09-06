@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>لوحة إدارة السوشيال (مجاني)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; padding: 0; }
+    header { padding: 16px; background: #111; color: #fff; }
+    .wrap { padding: 16px; max-width: 1100px; margin: 0 auto; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .card { border: 1px solid #eee; border-radius: 14px; padding: 16px; }
+    .muted { color: #666; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: right; padding: 8px; border-bottom: 1px solid #eee; }
+    .btn { padding: 10px 14px; border-radius: 10px; border: 1px solid #ddd; background: #fafafa; cursor: pointer; }
+    .btn:active { transform: scale(0.98); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .pill { padding: 4px 8px; border-radius: 16px; background: #f3f3f3; font-size: 12px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h2>لوحة إدارة السوشيال (نسخة مجانية)</h2>
+      <div class="muted">تجميع بوستات و فيديوهات فيسبوك + إنستجرام + يوتيوب، ومتابعة مؤشرات الأداء. (تيكتوك يدوي الآن)</div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <div class="row" style="margin-bottom: 12px;">
+      <button class="btn" onclick="pull('instagram')">تحديث إنستجرام</button>
+      <button class="btn" onclick="pull('facebook')">تحديث فيسبوك</button>
+      <button class="btn" onclick="pull('youtube')">تحديث يوتيوب</button>
+      <span id="status" class="pill">جاهز</span>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>ملخص آخر 30 يوم</h3>
+        <canvas id="chart"></canvas>
+        <div class="muted" id="since"></div>
+      </div>
+      <div class="card">
+        <h3>إضافة/تحديث تيكتوك يدوي</h3>
+        <form id="tiktok-post-form">
+          <input type="hidden" name="platform" value="tiktok"/>
+          <div>رابط/ID الفيديو: <input name="platform_post_id" required/></div>
+          <div>العنوان (اختياري): <input name="title"/></div>
+          <div>نوع الميديا: <input name="media_type" placeholder="video/reel"/></div>
+          <div>الرابط: <input name="url"/></div>
+          <div>تاريخ النشر: <input name="published_at" placeholder="YYYY-MM-DD"/></div>
+          <button class="btn" type="submit">حفظ البوست</button>
+        </form>
+        <hr/>
+        <form id="tiktok-metrics-form">
+          <div>ID الفيديو: <input name="platform_post_id" required/></div>
+          <div>المشاهدات: <input name="views" type="number"/></div>
+          <div>الإعجابات: <input name="likes" type="number"/></div>
+          <div>التعليقات: <input name="comments" type="number"/></div>
+          <div>الشير: <input name="shares" type="number"/></div>
+          <div>الحفظ: <input name="saves" type="number"/></div>
+          <div>الوصول: <input name="reach" type="number"/></div>
+          <div>الانطباعات: <input name="impressions" type="number"/></div>
+          <button class="btn" type="submit">إضافة لقطة مؤشرات</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+      <h3>أحدث المنشورات</h3>
+      <table id="posts">
+        <thead>
+          <tr>
+            <th>المنصة</th>
+            <th>العنوان</th>
+            <th>النوع</th>
+            <th>تاريخ النشر</th>
+            <th>رابط</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+const STATUS = document.getElementById('status');
+
+async function pull(platform){
+  STATUS.textContent = 'جاري التحديث... ' + platform;
+  try{
+    const r = await fetch('/api/pull/' + platform, {method:'POST'});
+    const j = await r.json();
+    STATUS.textContent = j.ok ? 'تم التحديث' : ('خطأ: ' + (j.reason || ''));
+    await loadSummary();
+    await loadPosts();
+  }catch(e){
+    STATUS.textContent = 'فشل الاتصال بالسيرفر';
+  }
+}
+
+async function loadSummary(){
+  const r = await fetch('/api/summary?days=30');
+  const j = await r.json();
+  document.getElementById('since').textContent = 'منذ ' + new Date(j.since).toLocaleString('ar-EG');
+  const labels = [];
+  const posts = [];
+  const views = [];
+  const likes = [];
+  const comments = [];
+  const shares = [];
+  (j.by_platform || []).forEach(x => {
+    labels.push(x.platform || 'غير معروف');
+    posts.push(x.posts_count || 0);
+    views.push(x.views || 0);
+    likes.push(x.likes || 0);
+    comments.push(x.comments || 0);
+    shares.push(x.shares || 0);
+  });
+  drawChart(labels, posts, views, likes, comments, shares);
+}
+
+let chart;
+function drawChart(labels, posts, views, likes, comments, shares){
+  if(chart){ chart.destroy(); }
+  const ctx = document.getElementById('chart').getContext('2d');
+  chart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'عدد المنشورات', data: posts },
+        { label: 'مشاهدات', data: views },
+        { label: 'إعجابات', data: likes },
+        { label: 'تعليقات', data: comments },
+        { label: 'شيرات', data: shares },
+      ]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: 'bottom' } },
+      scales: { y: { beginAtZero: true } }
+    }
+  });
+}
+
+async function loadPosts(){
+  const r = await fetch('/api/posts?limit=100');
+  const posts = await r.json();
+  const tbody = document.querySelector('#posts tbody');
+  tbody.innerHTML = '';
+  for(const p of posts){
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${p.platform || ''}</td>
+      <td>${(p.title || '').slice(0,80)}</td>
+      <td>${p.media_type || ''}</td>
+      <td>${p.published_at ? new Date(p.published_at).toLocaleString('ar-EG') : ''}</td>
+      <td>${p.url ? `<a target="_blank" href="${p.url}">فتح</a>` : ''}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+// TikTok manual forms
+document.getElementById('tiktok-post-form').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const form = e.target;
+  const payload = Object.fromEntries(new FormData(form).entries());
+  if(payload.published_at) payload.published_at = payload.published_at + 'T00:00:00Z';
+  const r = await fetch('/api/manual-import/post', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
+  const j = await r.json();
+  STATUS.textContent = j.ok ? 'تم حفظ بوست تيكتوك' : 'خطأ';
+  await loadPosts();
+});
+
+document.getElementById('tiktok-metrics-form').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const form = e.target;
+  const payload = Object.fromEntries(new FormData(form).entries());
+  // convert numeric fields
+  ['views','likes','comments','shares','saves','reach','impressions'].forEach(k=>{
+    if(payload[k] === '') delete payload[k];
+    else payload[k] = Number(payload[k]);
+  });
+  const r = await fetch('/api/manual-import/metrics', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
+  const j = await r.json();
+  STATUS.textContent = j.ok ? 'تم إضافة لقطة مؤشرات' : 'خطأ';
+  await loadSummary();
+});
+
+(async function init(){
+  await loadSummary();
+  await loadPosts();
+})();
+</script>
+</body>
+</html>
